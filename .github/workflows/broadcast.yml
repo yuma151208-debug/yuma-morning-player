@@ -1,0 +1,40 @@
+name: Daily broadcast
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 21 * * *'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  broadcast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-cjk
+      - run: pip install edge-tts Pillow
+      - run: python news.py
+      - run: python render.py
+        env:
+          SCRIPT_FILE: news-script.json
+      - run: |
+          mkdir -p site
+          cp index.html site/
+          cp output/YUMA-MORNING.mp4 site/latest.mp4
+          date -u +%FT%TZ > site/updated.txt
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: deployment
