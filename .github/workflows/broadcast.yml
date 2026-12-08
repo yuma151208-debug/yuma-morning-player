@@ -28,6 +28,15 @@ jobs:
       - run: python render.py
         env:
           SCRIPT_FILE: news-script.json
+      - name: Verify broadcast duration
+        run: |
+          python - <<'PY'
+          import subprocess, os
+          seconds=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=noprint_wrappers=1:nokey=1","output/YUMA-MORNING.mp4"]))
+          result=f"Duration: {seconds/60:.2f} minutes; target: 19–21 minutes; "+("PASS" if 1140<=seconds<=1260 else "OUTSIDE TARGET")
+          print(result)
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f: f.write(result+"\n")
+          PY
       - run: |
           mkdir -p site
           cp index.html site/
