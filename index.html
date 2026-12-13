@@ -14,7 +14,7 @@
 <p id="status" aria-live="polite">公開済みの番組を確認中…</p>
 <video id="v" controls playsinline preload="metadata"></video>
 <button id="play" hidden>番組を再生</button>
-<section class="links" id="sources" hidden><h2>今回のニュースと出典</h2><ol id="list"></ol></section>
+<section class="links" id="sources" hidden><h2>今回のニュースと出典</h2><ol id="list"></ol><p><small><a href="https://github.com/yuma151208-debug/yuma-morning-player/blob/main/visuals/CREDITS.md">資料写真の出典・ライセンス</a></small></p></section>
 </main>
 <script>
 const video=document.getElementById("v"), status=document.getElementById("status"), play=document.getElementById("play");
@@ -43,7 +43,7 @@ video.addEventListener("error",()=>{status.textContent="公開済み動画を読
     }
     document.getElementById("sources").hidden=!list.children.length;
     status.textContent=entry.date+(entry.date===tokyo?" の番組":" の番組（前回公開分）");
-    video.src=entry.video+"?edition="+encodeURIComponent(entry.date+"-"+entry.seconds);
+    video.src=entry.video+"?edition="+encodeURIComponent(entry.date+"-"+entry.seconds+"-"+(entry.visual_style||"original"));
     play.hidden=false;
   }catch{status.textContent="公開日を確認できませんでした。再読み込みしてお試しください。";}
 })();

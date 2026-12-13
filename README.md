@@ -12,3 +12,5 @@ Noto fonts, edge-tts and Pillow. The Pages workflow only publishes a current,
 validated script, and refuses to replace the prior video if the rendered cut
 is outside 19–21 minutes or narration fails. Pushing a reviewed edition to main
 starts rendering; a manual dispatch can retry a transient failure.
+
+The full-bleed video design uses local archive photographs, visibly labeled as reference material, with high-contrast large headline and data text. See [photo credits](visuals/CREDITS.md). The optional `story.photo` accepts an approved local key (`city`, `world`, `japan`, `energy`, `london`, `farm`); otherwise the renderer selects an appropriate archive backdrop. Audio, timing and the publication stop gate are unchanged.
