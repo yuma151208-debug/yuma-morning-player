@@ -1,5 +1,6 @@
 import asyncio, json, os, pathlib, re, subprocess, datetime, sys
 from functools import lru_cache
+import difflib, unicodedata
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -140,11 +141,11 @@ def slide(path, doc, s, idx, phase, turn, count):
     if phase == 1:
         g = s["graphic"]
         items = g["items"]
-        d.rounded_rectangle((48, 215, 1232, 644), radius=22, fill=(9, 18, 30, 219))
+        d.rounded_rectangle((48, 136, 1232, 526), radius=22, fill=(9, 18, 30, 219))
         head, hf = fit_text(d, g["title"], 50, 36, 1100, 2)
-        d.multiline_text((79, 240), head, font=hf, fill=accent, spacing=3)
-        top = 326 + (44 if "\n" in head else 0)
-        step = min(73, (632 - top) // len(items))
+        d.multiline_text((79, 150), head, font=hf, fill=accent, spacing=3)
+        top = 230 + (44 if "\n" in head else 0)
+        step = min(73, (518 - top) // len(items))
         for i, (name, value) in enumerate(items):
             y = top + i * step
             value = f"{float(value):+g}" if g["kind"] == "bars" else str(value)
@@ -154,17 +155,114 @@ def slide(path, doc, s, idx, phase, turn, count):
             d.multiline_text((83, y), left, font=lf, fill="#FFFFFF", spacing=1)
             d.multiline_text((628, y), right, font=rf, fill="#FFFFFF", spacing=1)
     else:
-        label(d, (52, 444), f"{s['category']}  ｜  {PHASES[phase]}", 31, accent, True,
+        label(d, (52, 337), f"{s['category']}  ｜  {PHASES[phase]}", 31, accent, True,
               stroke_width=2, stroke_fill="#111827")
         txt = s["title"] if phase == 0 else s["parts"][phase]["screen"]
         block, bf = fit_text(d, txt, 60, 46, 1168, 2)
-        d.multiline_text((50, 490), block, font=bf, fill="#FFFFFF", spacing=3,
+        d.multiline_text((50, 382), block, font=bf, fill="#FFFFFF", spacing=3,
                          stroke_width=2, stroke_fill="#111827")
 
-    label(d, (51, 664), f"記事出典：{s['source']}", 25, "#DAE8F6")
-    d.rectangle((50, 703, 1230, 708), fill="#304661")
-    d.rectangle((50, 703, 50 + 1180 * (turn + 1) // count, 708), fill=accent)
+    label(d, (51, 535), f"記事出典：{s['source']}", 25, "#DAE8F6")
+    d.rectangle((0, 566, 1279, 719), fill=(5,11,22,232))
+    d.rectangle((50, 708, 1230, 712), fill="#304661")
+    d.rectangle((50, 708, 50+1180*(turn+1)//count, 712), fill=accent)
     im.save(path)
+
+
+CAPTION_HEADER = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: News,Noto Sans CJK JP,49,&H00FFFFFF,&H000000FF,&H000A1120,&H000A1120,-1,0,0,0,100,100,0,0,1,2.7,0,2,56,56,32,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+
+def normal_caption(value):
+    return "".join(c for c in unicodedata.normalize("NFKC", value).casefold() if c.isalnum())
+
+def caption_segments(line):
+    # Preserve punctuation and the entire script, but group it into short cues.
+    clauses = re.findall(r"[^。！？、；]+[。！？、；]*|[。！？、；]+", line)
+    segments = []
+    current = ""
+    for clause in clauses:
+        while len(clause) > 39:
+            if current:
+                segments.append(current); current = ""
+            segments.append(clause[:36])
+            clause = clause[36:]
+        if current and len(current + clause) > 39:
+            segments.append(current); current = ""
+        current += clause
+        if current and len(current) >= 16 and current[-1] in "。！？":
+            segments.append(current); current = ""
+    if current:
+        if segments and len(current) < 8 and len(segments[-1]+current) <= 43:
+            segments[-1] += current
+        else:
+            segments.append(current)
+    assert "".join(segments) == line
+    return segments
+
+def caption_clock(seconds):
+    cs = max(0, round(seconds * 100))
+    return f"{cs//360000}:{cs//6000%60:02d}:{cs//100%60:02d}.{cs%100:02d}"
+
+def write_captions(path, line, events, seconds, speed):
+    pieces = caption_segments(line)
+    original = normal_caption(line)
+    received, spans = "", []
+    for event in events:
+        term = normal_caption(event["text"])
+        if not term: continue
+        ix = len(received); received += term
+        start = event["offset"] / 10_000_000
+        end = start + event["duration"] / 10_000_000
+        spans.append((ix, len(received), start, end))
+    lookup = {}
+    for a,b,n in difflib.SequenceMatcher(None, original, received, autojunk=False).get_matching_blocks():
+        for offset in range(n):
+            lookup[b+offset]=a+offset
+    anchors={0:0.07, len(original):max(.07,seconds-.06)}
+    if len(lookup) >= max(1, len(original)*.65):
+        for a,b,t0,t1 in spans:
+            for word_index,t in ((a,t0),(b-1, max(t0,t1-.07))):
+                pos=lookup.get(word_index)
+                if pos is not None:
+                    time=min(seconds-.06,max(.07,t))
+                    if pos == len(original)-1 and word_index == b-1:
+                        continue
+                    anchors[pos]=min(anchors.get(pos,time),time)
+    keys=sorted(anchors)
+    for previous, current in zip(keys, keys[1:]):
+        anchors[current] = max(anchors[previous], anchors[current])
+    def at(idx):
+        if not original: return 0.07
+        for left,right in zip(keys,keys[1:]):
+            if left<=idx<=right:
+                return anchors[left]+(anchors[right]-anchors[left])*(idx-left)/(right-left)
+        return seconds-.06
+    offsets=[0]
+    for piece in pieces:
+        offsets.append(offsets[-1]+len(normal_caption(piece)))
+    cue=[at(x)/speed for x in offsets]
+    surface=ImageDraw.Draw(Image.new("RGB",(1,1)))
+    out=[CAPTION_HEADER]
+    for i,piece in enumerate(pieces):
+        start=cue[i]
+        end=max(start+.12,cue[i+1])
+        block, _ = fit_text(surface, piece.strip(), 49, 49, 1150, 2)
+        lines = block.splitlines()
+        payload=r"\N".join(x.replace("\\","／").replace("{","（").replace("}","）") for x in lines)
+        out.append(f"Dialogue: 0,{caption_clock(start)},{caption_clock(end)},News,,0,0,0,,{payload}\n")
+    path.write_text("".join(out),encoding="utf-8")
 
 
 async def speech(line, voice, dest, sem):
@@ -173,11 +271,20 @@ async def speech(line, voice, dest, sem):
         for attempt in range(4):
             temp.unlink(missing_ok=True)
             try:
-                await asyncio.wait_for(edge_tts.Communicate(line,voice,rate="-3%").save(str(temp)), timeout=120)
+                async def speak_with_boundaries():
+                    events = []
+                    with temp.open("wb") as audio:
+                        async for e in edge_tts.Communicate(line,voice,rate="-3%",boundary="WordBoundary").stream():
+                            if e["type"] == "audio":
+                                audio.write(e["data"])
+                            elif e["type"] == "WordBoundary":
+                                events.append(e)
+                    return events
+                events = await asyncio.wait_for(speak_with_boundaries(), timeout=120)
                 if duration(temp) < 1:
                     raise ValueError("empty speech")
                 temp.replace(dest)
-                return
+                return events
             except (Exception,) as error:
                 temp.unlink(missing_ok=True)
                 if attempt == 3:
@@ -199,11 +306,12 @@ async def main():
                 else:
                     chunks.append(bit)
             for chunk in chunks:
-                turns.append((s,i,j,chunk.strip()))
+                turns.append((s,i,j,re.sub(r"\s+", " ", chunk).strip()))
     P.mkdir(exist_ok=True)
     sem=asyncio.Semaphore(2)
-    await asyncio.gather(*(speech(line, VOICES[n%2], P/f"{n}.mp3",sem) for n,(*_,line) in enumerate(turns)))
-    total=sum(duration(P/f"{n}.mp3") for n in range(len(turns)))
+    boundaries=await asyncio.gather(*(speech(line, VOICES[n%2], P/f"{n}.mp3",sem) for n,(*_,line) in enumerate(turns)))
+    lengths=[duration(P/f"{n}.mp3") for n in range(len(turns))]
+    total=sum(lengths)
     if 1140 <= total <= 1260:
         speed=1.0
     elif 1045 <= total <= 1390:
@@ -215,7 +323,9 @@ async def main():
     for n,(s,i,j,line) in enumerate(turns):
         png=P/f"{n}.png"; clip=P/f"{n}.mp4"
         slide(png,doc,s,i,j,n,len(turns))
-        run("ffmpeg","-loglevel","error","-y","-loop","1","-framerate","12","-i",str(png),"-i",str(P/f"{n}.mp3"),"-af",f"atempo={speed:.5f}","-c:v","libx264","-preset","ultrafast","-tune","stillimage","-pix_fmt","yuv420p","-c:a","aac","-ar","44100","-ac","2","-shortest",str(clip))
+        ass=P/f"{n}.ass"
+        write_captions(ass,line,boundaries[n],lengths[n],speed)
+        run("ffmpeg","-loglevel","error","-y","-loop","1","-framerate","12","-i",str(png),"-i",str(P/f"{n}.mp3"),"-af",f"atempo={speed:.5f}","-vf",f"ass={ass}","-c:v","libx264","-preset","ultrafast","-tune","stillimage","-pix_fmt","yuv420p","-c:a","aac","-ar","44100","-ac","2","-shortest",str(clip))
         clips.append(f"file '{clip.name}'")
     (P/"concat.txt").write_text("\n".join(clips)+"\n")
     out=P/"YUMA-MORNING.mp4"
@@ -224,7 +334,7 @@ async def main():
     print(f"Episode duration: {seconds}s ({seconds/60:.2f} min)",flush=True)
     if "--preview" not in sys.argv and not 1140 <= seconds <= 1260:
         raise SystemExit("Not publishable: the episode must be 19–21 minutes")
-    (P/"edition.json").write_text(json.dumps({"date":doc["date"],"seconds":seconds,"video":"latest.mp4","visual_style":"fullscreen-photos-v1","stories":[{k:s[k] for k in ("title","source","source_date","url")} for s in stories]},ensure_ascii=False))
+    (P/"edition.json").write_text(json.dumps({"date":doc["date"],"seconds":seconds,"video":"latest.mp4","visual_style":"fullscreen-photos-captions-v2","stories":[{k:s[k] for k in ("title","source","source_date","url")} for s in stories]},ensure_ascii=False))
 
 if __name__ == "__main__":
     asyncio.run(main())
