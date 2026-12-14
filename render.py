@@ -12,6 +12,8 @@ FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-{}.ttc"
 VOICES = ("ja-JP-NanamiNeural", "ja-JP-KeitaNeural")
 PHASES = ("何が起きた？", "背景と数字", "仕事・暮らしへの影響")
 COLORS = ("#57D8D0", "#F8BE73", "#BCACFC", "#A8E389", "#F5A9BC")
+BRIEF = "brief-v1"
+BRIEF_STORY_SECONDS = (90, 150)
 
 def run(*args):
     subprocess.run(args, check=True, stdout=subprocess.DEVNULL)
@@ -44,6 +46,10 @@ def validate(doc, today):
         raise ValueError("Invalid edition date")
     date = datetime.date.fromisoformat(doc["date"])
     stories = doc["stories"]
+    edition_format = doc.get("format")
+    if edition_format not in (None, BRIEF):
+        raise ValueError("Unknown edition format")
+    moment_minimum = 65 if edition_format == BRIEF else 160
     if not 3 <= len(stories) <= 5 or len({s["title"] for s in stories}) != len(stories):
         raise ValueError("Require three to five distinct stories")
     for s in stories:
@@ -51,7 +57,7 @@ def validate(doc, today):
         age = (date-datetime.date.fromisoformat(s["source_date"])).days
         if src.scheme != "https" or not src.hostname or not 0 <= age <= 3:
             raise ValueError("Missing or stale source")
-        if len(s["parts"]) != 3 or any(len(p["voice"]) < 160 or not p["screen"].strip() for p in s["parts"]):
+        if len(s["parts"]) != 3 or any(len(p["voice"].strip()) < moment_minimum or not p["screen"].strip() for p in s["parts"]):
             raise ValueError("Every story requires facts, context and impact, not a headline")
         if not 2 <= len(s["graphic"]["items"]) <= 4:
             raise ValueError("A data comparison or explained relationship is required")
@@ -292,6 +298,12 @@ async def speech(line, voice, dest, sem):
                 print(f"Speech retry {attempt+1}: {type(error).__name__}",flush=True)
                 await asyncio.sleep(2**attempt)
 
+def brief_durations(turns, lengths, story_count):
+    seconds = [0.0] * story_count
+    for (_, story, _, _), length in zip(turns, lengths, strict=True):
+        seconds[story] += length
+    return seconds
+
 async def main():
     doc=json.loads(pathlib.Path(os.environ.get("EDITION_FILE","edition.json")).read_text())
     stories=validate(doc,"--today" in sys.argv)
@@ -312,7 +324,15 @@ async def main():
     boundaries=await asyncio.gather(*(speech(line, VOICES[n%2], P/f"{n}.mp3",sem) for n,(*_,line) in enumerate(turns)))
     lengths=[duration(P/f"{n}.mp3") for n in range(len(turns))]
     total=sum(lengths)
-    if 1140 <= total <= 1260:
+    brief=doc.get("format") == BRIEF
+    if brief:
+        story_seconds=brief_durations(turns, lengths, len(stories))
+        print("Brief story narration seconds: " + ", ".join(f"{s:.1f}" for s in story_seconds),flush=True)
+        low, high=BRIEF_STORY_SECONDS
+        if "--preview" not in sys.argv and not all(low <= s <= high for s in story_seconds):
+            raise SystemExit("Not publishable: brief stories must each be 90–150 seconds")
+        speed=1.0
+    elif 1140 <= total <= 1260:
         speed=1.0
     elif 1045 <= total <= 1390:
         speed=total/1200
@@ -332,9 +352,14 @@ async def main():
     run("ffmpeg","-loglevel","error","-y","-f","concat","-safe","0","-i",str(P/"concat.txt"),"-c","copy","-movflags","+faststart",str(out))
     seconds=round(duration(out),2)
     print(f"Episode duration: {seconds}s ({seconds/60:.2f} min)",flush=True)
-    if "--preview" not in sys.argv and not 1140 <= seconds <= 1260:
+    if not brief and "--preview" not in sys.argv and not 1140 <= seconds <= 1260:
         raise SystemExit("Not publishable: the episode must be 19–21 minutes")
-    (P/"edition.json").write_text(json.dumps({"date":doc["date"],"seconds":seconds,"video":"latest.mp4","visual_style":"fullscreen-photos-captions-v2","stories":[{k:s[k] for k in ("title","source","source_date","url")} for s in stories]},ensure_ascii=False))
+    manifest={"date":doc["date"],"seconds":seconds,"video":"latest.mp4","visual_style":"fullscreen-photos-captions-v2","stories":[{k:s[k] for k in ("title","source","source_date","url")} for s in stories]}
+    if brief:
+        manifest["format"]=BRIEF
+        for story, length in zip(manifest["stories"], story_seconds, strict=True):
+            story["narration_seconds"]=round(length,2)
+    (P/"edition.json").write_text(json.dumps(manifest,ensure_ascii=False))
 
 if __name__ == "__main__":
     asyncio.run(main())
